@@ -1,4 +1,6 @@
+import { WeReadWeb } from './weread-web.mjs';
 import http from 'node:http';
+import { searchLibgen, downloadLibgen, checkLibgenDownload, libgenID, defaultSites, normalizeSite, testLibgenSite } from './libgen.mjs';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { promises as fs } from 'node:fs';
@@ -8,8 +10,8 @@ import { fileURLToPath } from 'node:url';
 import { randomUUID, randomBytes } from 'node:crypto';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
-const port = Number(process.env.PORT || 4318);
-const origin = `http://127.0.0.1:${port}`;
+let port = 4318;
+let origin;
 let binary = process.env.ZLIB_UI_BINARY;
 if (!binary) {
   const candidates = [
@@ -27,6 +29,10 @@ const stateDir = process.env.ZLIB_UI_STATE_DIR || path.join(os.homedir(), '.loca
 const token = randomBytes(32).toString('hex');
 const clean = s => String(s).replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '');
 const knownBooks = new Map();
+const downloadChecks = new Map();
+const waitingChecks = new Set();
+let runningChecks = 0;
+const catalogPages = new Map();
 const children = new Set();
 const jobs = new Map();
 const tempDirs = new Set();
@@ -35,9 +41,54 @@ let queue = Promise.resolve();
 let stateWrite = Promise.resolve();
 let settingsWrite = Promise.resolve();
 let qrLogin = null;
-let qrChild = null;
-let preferences = { theme: 'light', extensions: 'epub', cleanup: true };
+const web = new WeReadWeb(stateDir);
+const pendingRoot = path.join(stateDir, 'pending-weread');
+await fs.mkdir(pendingRoot,{recursive:true,mode:0o700});
+function pending(job) {
+  if (job.action !== 'weread' || !/^[a-f0-9-]{36}$/.test(job.id) || !job.pendingName ||
+      path.basename(job.pendingName)!==job.pendingName || !/\.(epub|pdf|mobi|azw3|txt)$/i.test(job.pendingName))
+    throw new Error('没有可重试的传书文件。');
+  return path.join(pendingRoot,job.id,job.pendingName);
+}
+let preferences = { theme: 'light', extensions: 'epub', cleanup: true, autoCheck:true, readableFirst:true, hideMissing:true };
 await fs.mkdir(stateDir, { recursive: true, mode: 0o700 });
+const libgenFile = path.join(stateDir,'libgen-mirrors.json');
+const defaultMirrors = () => defaultSites.map(site => ({site,enabled:true}));
+let libgenMirrors = defaultMirrors();
+try {
+  const saved = JSON.parse(await fs.readFile(libgenFile,'utf8'));
+  if (Array.isArray(saved) && saved.length && saved.every(m => normalizeSite(m.site) === m.site && typeof m.enabled === 'boolean')) {
+    libgenMirrors = saved;
+  }
+} catch (e) { if (e.code !== 'ENOENT') console.error('Could not load LibGen mirrors'); }
+function enabledSites() {
+  return libgenMirrors.filter(m=>m.enabled).map(m=>m.site);
+}
+async function changeLibgenMirrors({action,site}) {
+  let next = libgenMirrors.map(m=>({...m}));
+  if (action === 'reset') next = defaultMirrors();
+  else {
+    site = normalizeSite(site);
+    const index = next.findIndex(m=>m.site === site);
+    if (action === 'add') {
+      if (index !== -1) throw new Error('该镜像已在列表中。');
+      next.push({site,enabled:true});
+    } else {
+      if (index === -1) throw new Error('镜像已移除，请刷新列表。');
+      if (action === 'prefer') {
+        next.splice(index,1);
+        next.unshift({site,enabled:true});
+      } else if (action === 'remove') next.splice(index,1);
+      else if (action === 'enable' || action === 'disable') next[index].enabled = action === 'enable';
+      else throw new Error('未知的镜像操作。');
+    }
+  }
+  if (!next.length) throw new Error('请至少保留一个入口。可以停用最后一个入口。');
+  await atomicJSON(libgenFile,next);
+  libgenMirrors = next;
+  catalogPages.clear();
+  return { mirrors:next };
+}
 // The directory is exclusively owned by this app. Recover leftover temporary
 // files after a crash before accepting new jobs.
 let finishStartup;
@@ -49,6 +100,11 @@ try {
     if (['queued', 'running'].includes(job.status)) {
       job.status = 'interrupted';
       job.error = '应用退出时任务尚未结束，请先检查微信读书书架，再决定是否重新操作。';
+    }
+    delete job.locked;
+    if (job.pendingName) {
+      try { await fs.access(pending(job)); }
+      catch { delete job.pendingName; }
     }
     jobs.set(job.id, job);
   }
@@ -65,12 +121,16 @@ async function atomicText(file, value) {
   } finally { await fs.rm(temporary, { force: true }); }
 }
 function saveJobs() {
-  stateWrite = stateWrite.catch(() => {}).then(() => atomicJSON(path.join(stateDir, 'jobs.json'), [...jobs.values()].slice(-100)));
+  stateWrite = stateWrite.catch(() => {}).then(() => atomicJSON(path.join(stateDir, 'jobs.json'), [...jobs.values()].filter((j,i)=>j.pendingName || i>=jobs.size-100)));
   return stateWrite;
 }
-function execute(args, { onProgress, timeout = 240000, environment = {} } = {}) {
+function execute(args, { onProgress, timeout = 240000, environment = {}, password } = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn(binary, args, { cwd: stateDir, env: { ...process.env, ...environment, NO_COLOR: '1', TERM: 'dumb' }, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(binary, args, { windowsHide: true, cwd: stateDir, env: { ...process.env, ...environment, NO_COLOR: '1', TERM: 'dumb' }, stdio: [password ? 'pipe' : 'ignore', 'pipe', 'pipe'] });
+    if (password) {
+      child.stdin.on('error', () => {});
+      child.stdin.end(password);
+    }
     children.add(child);
     let stdout = '', stderr = '', timedOut = false;
     const timer = setTimeout(() => { timedOut = true; child.kill('SIGTERM'); }, timeout);
@@ -105,7 +165,7 @@ function integer(value, min, max) {
 }
 function detail(id) {
   return new Promise((resolve, reject) => {
-    const child = spawn(binary, ['mcp', '--read-only'], { cwd: stateDir, stdio: ['pipe', 'pipe', 'ignore'] });
+    const child = spawn(binary, ['mcp', '--read-only'], { windowsHide: true, cwd: stateDir, stdio: ['pipe', 'pipe', 'ignore'] });
     children.add(child);
     const lines = createInterface({ input: child.stdout });
     let settled = false;
@@ -137,52 +197,73 @@ function detail(id) {
   });
 }
 
+async function saveCopy(file) {
+  const downloads = process.env.MEOW_DOWNLOADS || path.join(os.homedir(), 'Downloads');
+  await fs.mkdir(downloads,{recursive:true});
+  const {name,ext} = path.parse(file);
+  for (let n=0; ; n++) {
+    const target = path.join(downloads,name+(n ? ' ('+n+')' : '')+ext);
+    try { await fs.copyFile(file,target,fs.constants.COPYFILE_EXCL); return target; }
+    catch(e) { if(e.code!=='EEXIST') throw e; }
+  }
+}
+async function clearPending(job) {
+  const file = pending(job);
+  await fs.rm(file,{force:true});
+  delete job.pendingName;
+  await fs.rmdir(path.dirname(file)).catch(()=>{});
+}
 async function runJob(job, localFile) {
   let dir;
   job.status = 'running'; job.stage = localFile ? '准备导入' : '下载图书';
   try {
-    dir = localFile?.dir || await fs.mkdtemp(path.join(scratchDir, 'book-'));
-    tempDirs.add(dir);
+    const retry = !!job.pendingName;
+    dir = retry ? null : localFile?.dir || await fs.mkdtemp(path.join(scratchDir, 'book-'));
+    if (dir) tempDirs.add(dir);
     await saveJobs();
     const progress = text => {
       const percent = [...text.matchAll(/(\d+)%/g)].at(-1);
       if (percent) job.progress = Number(percent[1]);
-      if (text.includes('Preparing')) job.stage = '准备上传';
-      if (text.includes('Uploading')) job.stage = '上传到微信读书';
-      if (text.includes('Waiting for WeRead')) { job.stage = '等待微信读书入架确认'; job.progress = 100; }
     };
-    const output = localFile || await cliJSON(['download', bookID(job.book.id), '--dir', dir], { onProgress: progress });
+    const output = retry ? {path:pending(job)} : localFile || (libgenID(job.book.id)
+      ? await downloadLibgen(job.book, dir, percent => { job.progress = percent; }, enabledSites(), (host,index) => {
+          job.mirror = host; job.progress = 0;
+          job.stage = index ? '已切换镜像，正在下载' : '下载图书';
+        })
+      : await cliJSON(['download', bookID(job.book.id), '--dir', dir], { onProgress: progress }));
     const file = path.resolve(output.path);
-    if (!file.startsWith(path.resolve(dir) + path.sep)) throw new Error('下载文件路径超出了临时目录。');
+    if (!retry && !file.startsWith(path.resolve(dir) + path.sep)) throw new Error('下载文件路径超出了临时目录。');
     job.progress = 0;
     if (job.action === 'weread') {
-      job.stage = '准备上传';
-      const result = await cliJSON(['weread', 'import', file], { onProgress: progress, timeout: 300000 });
-      if (!result.book_id) throw new Error('微信读书尚未确认入架，请在手机端检查。');
-      job.result = { book_id: result.book_id, already_existed: result.already_existed };
+      if (!retry) {
+        const name = path.basename(file);
+        const target = pending({...job,pendingName:name});
+        await fs.mkdir(path.dirname(target),{mode:0o700});
+        await fs.rename(file,target);
+        job.pendingName = name;
+        await saveJobs();
+      }
+      const readyFile = pending(job);
+      const info = await fs.lstat(readyFile);
+      if (!info.isFile() || !info.size) throw new Error('待传文件无效，请重新选择图书。');
+      job.result = await web.upload(readyFile,(stage,percent=0)=>{
+        job.stage = stage;
+        job.progress = percent;
+      });
+      try { await clearPending(job); job.cleaned = true; }
+      catch { job.cleanupError = '已导入，待传副本未能清理。'; }
     } else if (job.action === 'kindle') {
       job.stage = '发送到 Kindle';
       await execute(['kindle', 'send', file], { onProgress: progress });
     } else if (job.action === 'download') {
-      // Only an explicit save-to-computer action retains a file.
-      const destination = path.join(os.homedir(), 'Downloads', path.basename(file));
-      const extension = path.extname(destination);
-      const stem = destination.slice(0, -extension.length);
-      let target = destination;
-      for (let suffix = 1; ; suffix++) {
-        try { await fs.copyFile(file, target, 1); break; } catch (e) {
-          if (e.code !== 'EEXIST') throw e;
-          target = `${stem} (${suffix})${extension}`;
-        }
-      }
-      job.result = { path: target };
+      job.result = {path: await saveCopy(file)};
     }
-    job.status = 'done'; job.progress = 100; job.stage = '已完成';
+    job.status = 'done'; job.progress = 100; job.stage = job.result?.web ? (job.result.shelfConfirmed ? '已在微信读书书架确认' : '官网已确认导入，未在书架核对到同名书') : '已完成';
   } catch (e) {
     job.status = 'failed'; job.error = e.message; job.stage = '未完成';
   } finally {
     if (dir) {
-      try { await fs.rm(dir, { recursive: true, force: true }); tempDirs.delete(dir); job.cleaned = true; }
+      try { await fs.rm(dir, { recursive: true, force: true }); tempDirs.delete(dir); job.cleaned = !job.pendingName; }
       catch { job.cleaned = false; job.cleanupError = '临时文件清理失败，请重启应用后检查。'; }
     }
     job.finishedAt = new Date().toISOString();
@@ -198,29 +279,34 @@ function enqueue(book, action, localFile) {
   return job;
 }
 
-function startQR(refresh = false) {
-  if (qrLogin?.status === 'waiting' && !refresh) return qrLogin;
-  if (refresh && qrChild) qrChild.kill('SIGTERM');
-  const child = spawn(binary, ['weread', 'login'], { cwd: stateDir, env: { ...process.env, NO_COLOR: '1', TERM: 'dumb' }, stdio: ['ignore', 'pipe', 'pipe'] });
-  qrChild = child;
-  children.add(child);
-  const login = { status: 'waiting', art: '', message: '正在生成二维码…' };
-  qrLogin = login;
-  let output = '';
-  child.stdout.on('data', b => {
-    output += clean(b);
-    login.art = output.split('\n').filter(line => /^[ █▀▄]+$/.test(line)).join('\n');
-    if (login.art) login.message = '用微信扫一扫，并在手机上确认登录';
-  });
-  child.stderr.on('data', b => { login.message = clean(b).includes('Scanned') ? '已扫码，请在微信中确认登录' : clean(b).trim(); });
-  const timer = setTimeout(() => child.kill(), 330000);
-  child.on('error', e => { login.status = 'failed'; login.message = e.message; });
-  child.on('close', code => {
-    clearTimeout(timer); children.delete(child); login.art = '';
-    login.status = code === 0 ? 'done' : 'failed';
-    login.message = code === 0 ? '微信读书登录成功' : login.message || '二维码已过期，请重新获取';
-  });
+function startQR() {
+  if (qrLogin?.status === 'waiting') return qrLogin;
+  const login = qrLogin = {status:'waiting',message:'正在打开微信读书官网…'};
+  web.login(message=>{login.message=message;}).then(()=>{
+    login.status='done'; login.message='网页登录成功';
+  },e=>{login.status='failed'; login.message=e.message;});
   return login;
+}
+async function handlePending({id,op}) {
+  const job = jobs.get(id);
+  if (!job?.pendingName || job.locked || ['queued','running'].includes(job.status))
+    throw new Error('待传副本不存在或正在使用。');
+  const file = pending(job);
+  job.locked = true;
+  try {
+    if (op==='clear') { await clearPending(job); job.cleaned=true; }
+    else if (op==='save') job.savedCopy=await saveCopy(file);
+    else if (op==='retry' && job.status!=='done') {
+      if ([...jobs.values()].some(j=>j.book.id===job.book.id && j.action==='weread' && ['queued','running'].includes(j.status)))
+        throw new Error('这本书已经在传送队列中。');
+      await fs.access(file);
+      delete job.error; delete job.finishedAt;
+      job.status='queued'; job.progress=0; job.stage='等待重新上传';
+      jobs.delete(id); jobs.set(id,job);
+      queue=queue.catch(()=>{}).then(()=>runJob(job));
+    } else throw new Error('无效的任务操作');
+  } finally { delete job.locked; await saveJobs(); }
+  return job;
 }
 
 const envKeys = ['ZLIB_DOMAIN', 'ZLIB_PROXY', 'ZLIB_WEREAD_PROXY', 'ZLIB_DOWNLOAD_RETRIES', 'ZLIB_SEARCH_EXTENSIONS', 'ZLIB_SMTP_PWD'];
@@ -294,13 +380,85 @@ async function body(req, max = 1024 * 1024) {
   for await (const chunk of req) { size += chunk.length; if (size > max) throw new Error('文件超过大小限制'); chunks.push(chunk); }
   return Buffer.concat(chunks);
 }
-async function api(req, url) {
+// A closed tab or a replaced query must not keep using the mirrors.
+function clientSignal(res) {
+  const controller = new AbortController();
+  if (res.destroyed) controller.abort();
+  else res.once('close',()=>controller.abort());
+  return controller.signal;
+}
+async function catalogPage(query,page,params,signal) {
+  const sites = enabledSites();
+  const key = JSON.stringify([sites,query,page,...['language','format','order','from','to','exact'].map(k=>params.get(k)||'')]);
+  const now = Date.now();
+  const lifetime = 30*60*1000;
+  for (const [k,item] of catalogPages) if (now-item.time >= lifetime) catalogPages.delete(k);
+  const saved = catalogPages.get(key);
+  function cached(stale) {
+    const time = new Date(saved.time).toLocaleTimeString('zh-CN',{hour12:false});
+    const note = (stale?'搜索暂时失败，显示 ':'显示 ')+time+' 的书目缓存 · '+new URL(saved.data.mirror).hostname;
+    return {...saved.data,cached:true,stale,note};
+  }
+  if (saved && now-saved.time < 180000 && params.get('refresh')!=='1') return cached(false);
+  try {
+    const data = await searchLibgen(query,page,params,sites,signal,!saved);
+    signal.throwIfAborted();
+    catalogPages.delete(key);
+    if (data.books.length && JSON.stringify(sites) === JSON.stringify(enabledSites())) {
+      if (catalogPages.size >= 48) catalogPages.delete(catalogPages.keys().next().value);
+      catalogPages.set(key,{data,time:Date.now()});
+    }
+    return data;
+  } catch (error) {
+    signal.throwIfAborted();
+    if (saved && catalogPages.get(key)===saved && Date.now()-saved.time < lifetime) return cached(true);
+    throw error;
+  }
+}
+// All tabs share three slots. A slot stays occupied until the actual request has settled.
+function startWaitingChecks() {
+  while (runningChecks < 3 && waitingChecks.size) {
+    const entry = waitingChecks.values().next().value;
+    waitingChecks.delete(entry);
+    runningChecks++;
+    checkLibgenDownload(entry.book,entry.sites,entry.controller.signal)
+      .then(entry.resolve,entry.reject)
+      .finally(()=>{
+        runningChecks--;
+        startWaitingChecks();
+      });
+  }
+}
+async function sharedCheck(book,sites,signal) {
+  signal.throwIfAborted();
+  const key = JSON.stringify([book.id,sites]);
+  let entry = downloadChecks.get(key);
+  if (!entry) {
+    entry = {...Promise.withResolvers(),book,sites,controller:new AbortController(),readers:0};
+    downloadChecks.set(key,entry);
+    waitingChecks.add(entry);
+    startWaitingChecks();
+  }
+  entry.readers++;
+  function release() {
+    signal.removeEventListener('abort',release);
+    if (--entry.readers===0) {
+      downloadChecks.delete(key);
+      entry.controller.abort();
+      if (waitingChecks.delete(entry)) entry.reject(entry.controller.signal.reason);
+    }
+  }
+  signal.addEventListener('abort',release,{once:true});
+  try { return await entry.promise; }
+  finally { if (!signal.aborted) release(); }
+}
+async function api(req, url, res) {
   const endpoint = url.pathname.slice(5);
   if (req.method === 'GET') {
-    if (endpoint === 'bootstrap') return { token, preferences };
+    if (endpoint === 'bootstrap') return { token, preferences, hasSession: await fs.access(path.join(configDir, 'session.json')).then(() => true, () => false) };
     if (endpoint === 'status') {
-      const [profile, weread] = await Promise.allSettled([cliJSON(['profile']), cliJSON(['weread', 'whoami'])]);
-      return { profile: profile.status === 'fulfilled' ? profile.value : null, profileError: profile.reason?.message, weread: weread.status === 'fulfilled' ? weread.value : null, wereadError: weread.reason?.message, version: await execute(['version']) };
+      const profile = await cliJSON(['profile']).then(value=>({value}),e=>({error:e.message}));
+      return {profile:profile.value||null,profileError:profile.error,weread:web.status(),version:await execute(['version'])};
     }
     if (endpoint === 'books') {
       const view = url.searchParams.get('view') || 'search';
@@ -310,6 +468,9 @@ async function api(req, url) {
       if (view === 'recommended') return remember(await cliJSON(['recommended']));
       const query = (url.searchParams.get('query') || '').trim();
       if (!query || query.length > 500) throw new Error('请输入书名、作者或 ISBN');
+      const source = url.searchParams.get('source') || 'zlib';
+      if (source === 'libgen') return remember(await catalogPage(query,page,url.searchParams,clientSignal(res)));
+      if (source !== 'zlib') throw new Error('未知书目来源');
       const args = ['search', query, '--page', String(page), '--count', '20'];
       for (const [param, flag] of [['format', '--ext'], ['language', '--language'], ['order', '--order']]) {
         const value = url.searchParams.get(param); if (value && value !== '__default') args.push(flag, value);
@@ -320,11 +481,17 @@ async function api(req, url) {
       if (url.searchParams.get('exact') === 'true') args.push('--exact');
       return remember(await cliJSON(args, { environment: url.searchParams.get('format') === '' ? { ZLIB_SEARCH_EXTENSIONS: '' } : {} }));
     }
-    if (endpoint === 'book') return detail(bookID(url.searchParams.get('id')));
+    if (endpoint === 'book') {
+      const id = url.searchParams.get('id');
+      if (!libgenID(id)) return detail(bookID(id));
+      if (!knownBooks.has(id)) throw new Error('请先重新搜索并选择此图书');
+      return knownBooks.get(id);
+    }
     if (endpoint === 'jobs') return [...jobs.values()].reverse();
     if (endpoint === 'settings') return settings();
     if (endpoint === 'domains') return cliJSON(['doctor']);
     if (endpoint === 'mirrors') return cliJSON(['mirrors', 'list']);
+    if (endpoint === 'libgen-mirrors') return {mirrors:libgenMirrors};
     if (endpoint === 'qr') return qrLogin || { status: 'idle' };
   }
   if (req.method === 'POST') {
@@ -341,8 +508,38 @@ async function api(req, url) {
       } catch (e) { await fs.rm(dir, { recursive: true, force: true }); throw e; }
     }
     const data = JSON.parse((await body(req)).toString() || '{}');
+    if (endpoint === 'libgen-display') {
+      const {option,value} = data;
+      if (!['autoCheck','readableFirst','hideMissing'].includes(option) || typeof value !== 'boolean') throw new Error('检测选项无效。');
+      settingsWrite = settingsWrite.catch(()=>{}).then(async()=>{
+        const next = {...preferences,[option]:value};
+        await atomicJSON(path.join(stateDir,'preferences.json'),next);
+        preferences = next;
+        return {saved:true};
+      });
+      return settingsWrite;
+    }
+    if (endpoint === 'libgen-check') {
+      const book = libgenID(data.id) && knownBooks.get(data.id);
+      if (book?.source !== 'libgen') throw new Error('请重新搜索并选择 LibGen 图书。');
+      const enabled = enabledSites();
+      // The first pass uses the mirror that supplied this page. Only configured mirrors are eligible.
+      const first = enabled.includes(data.mirror) ? data.mirror : enabled[0];
+      const sites = data.phase === 'first' ? enabled.filter(site=>site===first) :
+        data.phase === 'rest' ? enabled.filter(site=>site!==first) : enabled;
+      const result = await sharedCheck(book,sites,clientSignal(res));
+      return {...result,more:data.phase === 'first' && enabled.length > 1};
+    }
+    if (endpoint === 'libgen-mirrors') {
+      if (data.action === 'test') {
+        if (!libgenMirrors.some(m=>m.site===data.site)) throw new Error('请先添加该镜像。');
+        return testLibgenSite(data.site);
+      }
+      settingsWrite = settingsWrite.catch(()=>{}).then(()=>changeLibgenMirrors(data));
+      return settingsWrite;
+    }
     if (endpoint === 'jobs') {
-      const id = bookID(data.id);
+      const id = libgenID(data.id) ? data.id : bookID(data.id);
       if (!['weread', 'kindle', 'download'].includes(data.action)) throw new Error('无效的操作');
       const book = knownBooks.get(id);
       if (!book) throw new Error('请先重新搜索并选择此图书');
@@ -353,13 +550,15 @@ async function api(req, url) {
       settingsWrite = settingsWrite.catch(() => {}).then(() => writeSettings(data));
       return settingsWrite;
     }
-    if (endpoint === 'qr') return startQR(data.refresh === true);
+    if (endpoint === 'qr') return startQR();
+    if (endpoint === 'pending') return handlePending(data);
     if (endpoint === 'login') {
-      if (!data.email || !data.password || !data.domain) throw new Error('请填写域名、邮箱和密码');
-      await execute(['login', '--domain', String(data.domain), '--email', String(data.email), '--password', String(data.password)]);
+      if (!data.email || !data.password) throw new Error('请填写邮箱和密码');
+      const domain = String(data.domain ?? '').trim() || 'https://z-lib.gd';
+      await execute(['login', '--domain', domain, '--email', String(data.email)], { environment: { MEOWPOST_STDIN_LOGIN: '1' }, password: String(data.password) });
       return { success: true };
     }
-    if (endpoint === 'logout') { await execute(data.account === 'weread' ? ['weread', 'logout'] : ['logout']); return { success: true }; }
+    if (endpoint === 'logout') { if(data.account==='weread') { await web.logout(); qrLogin=null; } else await execute(['logout']); return { success: true }; }
     if (endpoint === 'history-delete') { await execute(['history', '--delete', bookID(data.id)]); return { success: true }; }
     if (endpoint === 'mirror') {
       const action = data.action === 'remove' ? 'remove' : 'add';
@@ -381,7 +580,16 @@ const server = http.createServer(async (req, res) => {
     if (req.headers.host !== `127.0.0.1:${port}`) { res.writeHead(403); return res.end('Local access only'); }
     const url = new URL(req.url, origin);
     if (url.pathname.startsWith('/api/')) {
-      const result = await api(req, url);
+      if (req.headers['sec-fetch-site'] === 'cross-site' || (req.headers.origin && req.headers.origin !== origin)) {
+        res.writeHead(403); return res.end();
+      }
+      if (url.pathname === '/api/exit' && req.method === 'POST' && req.headers['x-zlib-token'] === token) {
+        if (busy()) throw new Error('还有图书正在传送，请等任务结束后再退出。');
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end('{"ok":true}'); void shutdown(); return;
+      }
+      const result = await api(req, url, res);
+      if (res.destroyed) return;
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(result)); return;
     }
     // Serve only application assets. No filesystem paths are exposed.
@@ -391,23 +599,46 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(200, { 'Content-Type': types[path.extname(file)] });
     res.end(await fs.readFile(path.join(root, 'public', file)));
   } catch (e) {
+    if (res.destroyed) return;
     res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
     res.end(JSON.stringify({ error: e.message }));
   }
 });
-server.listen(port, '127.0.0.1', async () => {
+server.once('listening', async () => {
   try {
+    port = server.address().port;
+    origin = `http://127.0.0.1:${port}`;
     await fs.rm(scratchDir, { recursive: true, force: true });
     await fs.mkdir(scratchDir, { recursive: true, mode: 0o700 });
     finishStartup();
-    console.log(`喵邮局 MeowPost 已启动 ${origin}`);
+    await execute(['version'], { timeout: 10000 });
+    console.log('READY ' + origin);
   } catch (e) { console.error(e.message); process.exit(1); }
 });
-server.on('error', e => { console.error(e.code === 'EADDRINUSE' ? `端口 ${port} 已被占用` : e.message); process.exit(1); });
+server.on('error', e => {
+  if (port === 4318 && ['EADDRINUSE', 'EACCES'].includes(e.code)) {
+    port = 0; server.listen(0, '127.0.0.1'); return;
+  }
+  console.error(e.message); process.exit(1);
+});
+server.listen(port, '127.0.0.1');
+const busy = () => [...jobs.values()].some(j => ['queued', 'running'].includes(j.status));
+let stopping = false;
 async function shutdown() {
+  if (stopping) return;
+  stopping = true;
+  server.close();
+  await web.close();
   for (const child of children) child.kill('SIGTERM');
   await Promise.allSettled([...tempDirs].map(dir => fs.rm(dir, { recursive: true, force: true })));
-  await saveJobs(); server.close(); process.exit(0);
+  await saveJobs(); process.exit(0);
+}
+if (process.env.MEOW_DESKTOP === '1') {
+  const commands = createInterface({ input: process.stdin });
+  commands.on('line', cmd => {
+    if (cmd === 'EXIT') { if (busy()) console.log('BUSY'); else void shutdown(); }
+  });
+  commands.on('close', () => void shutdown());
 }
 process.on('SIGTERM', shutdown);
 process.on('SIGINT', shutdown);

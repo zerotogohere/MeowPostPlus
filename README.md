@@ -1,166 +1,42 @@
-<div align="center">
+# 超级喵邮局 · MeowPostPlus
 
-<img src="public/app-icon.png" alt="MeowPost" width="180">
+在电脑上搜索电子书，保存到本地，或者发送到微信读书和 Kindle。
 
-<h1>MeowPost</h1>
+## 下载与启动
 
-<p>Find a book. Deliver it to your bookshelf.</p>
-
-<p>A local graphical front end for Z-Library, WeRead, and Kindle.</p>
-
-<p>
-  <img src="https://img.shields.io/badge/Node.js-22%2B-856653?style=flat-square" alt="Node.js 22 or newer">
-  <img src="https://img.shields.io/badge/macOS-12%2B-b8a797?style=flat-square" alt="macOS 12 or newer">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-c9a784?style=flat-square" alt="MIT License"></a>
-</p>
-
-<p><strong>English</strong> · <a href="README.zh-CN.md">简体中文</a></p>
-
-<p><a href="#features">Features</a> · <a href="#platforms">Platforms</a> · <a href="#installation">Install</a> · <a href="#quick-start">Quick start</a> · <a href="#macos-app">macOS app</a> · <a href="#privacy-and-local-data">Privacy</a> · <a href="#credits">Credits</a></p>
-
-</div>
-
-<p align="center">
-  <img src="docs/images/meowpost-macos.png" alt="MeowPost macOS window" width="1100">
-</p>
-
-<p align="center"><sub>Window preview based on a user-provided screenshot. Account details were redacted and branding text was updated with AI assistance.</sub></p>
-
-## Features
-
-- **Find and compare** — search by title, author, or ISBN. Filter by format, language, and publication year. Inspect editions, descriptions, interest scores, and file-quality scores.
-- **Deliver to WeRead** — download and import a book with progress for download, upload, and bookshelf confirmation.
-- **Send to Kindle** — configure email delivery and send ebooks through the upstream CLI.
-- **Import your files** — select a local EPUB, PDF, MOBI, AZW3, or TXT file for delivery.
-- **Keep track** — browse recommendations, popular books, existing favorites, download history, and transfer tasks.
-- **Make it yours** — manage accounts, mirrors, proxies, and search preferences in a cream-and-taupe interface with light and dark themes.
-- **Use a Mac window** — open the interface in a dedicated application with menus and a native file picker.
-
-MeowPost invokes the local `zlib` CLI for book services. The application interface currently uses Simplified Chinese.
-
-## Platforms
-
-| Platform | Application mode | Verification |
+| 系统 | 下载文件 | 启动方式 |
 | --- | --- | --- |
-| macOS | Browser interface and dedicated Mac application | Live service and integration checks completed; automated native-window visual verification pending |
-| Windows | Browser interface | Executable discovery supports `zlib.exe` on `PATH`; awaiting testing on Windows |
+| Windows 10 或 11 | `MeowPostPlus-Windows.exe` | 下载后双击。支持 x64、ARM64 和 x86。 |
+| macOS 12 或更新版本 | `MeowPostPlus-macOS-Universal.zip` | 解压后把「超级喵邮局.app」拖到「应用程序」，然后双击。支持 Apple 芯片和 Intel。 |
 
-The dedicated desktop application uses macOS AppKit and WKWebView. On Windows, use the local browser interface for searching and transferring books.
+从 [Releases](https://github.com/zerotogohere/MeowPostPlus/releases/latest) 获取这两个安装包。程序内置 Node.js 和 zlib，无需手动安装运行环境。新版沿用原有应用数据目录。Mac 包使用临时签名，首次打开请参照 [Apple 的说明](https://support.apple.com/zh-cn/102445)。
 
-## Installation
+## 功能
 
-Requires Node.js 22 or newer and the upstream `zlib` CLI. The current integration has been checked with `zlib v0.0.14`.
+- 同时搜索 Z-Library 和 LibGen，按来源查看版本和选择下载入口。
+- 自动检查当前页 LibGen 图书的文件开头，边检查边显示通过的书目和进度。完整下载后核对文件的 MD5。
+- 在设置中添加、启停和排序 LibGen 镜像。Z-Library 登录域名留空时使用 `https://z-lib.gd`。
+- 通过微信读书官方网页传书。首次使用或登录过期时在官网窗口扫码。程序会自动选书、等待解析并核对书架。失败后可保留副本、重试或另存。
+- 网页传书优先使用 Chrome 或 Edge，缺少时会尝试联网准备 Chromium。也可保存文件后在官网手动上传。
 
-On macOS, install them with Homebrew.
+[使用与测试说明](./使用与测试说明.md) · [Mac 使用说明](./mac/使用说明.txt)
 
-```sh
-brew install node
-brew install heartleo/tap/zlib-cli
-```
+## 与上游项目的关系
 
-### Windows
+- 原版 [uinipan/meowpost](https://github.com/uinipan/meowpost) 提供图形界面、本地服务和传送任务。超级喵邮局基于该项目 1.3.0 的 [6cf3951 提交](https://github.com/uinipan/meowpost/commit/6cf3951cdf51e4d9f380ba15fc078b43e69c3036) 改造，并保留原版提交历史与 MIT 许可证。
+- [heartleo/zlib](https://github.com/heartleo/zlib) 提供 Z-Library 搜索、下载和 Kindle 投递。本项目打包 [v0.0.16 对应源码](https://github.com/heartleo/zlib/tree/1484717de019f2f4b8bff6cb862f88d0acdc8c56)，并在构建时应用从标准输入读取登录密码的改动。
+- 微信读书网页自动化参考 [Schotify](https://github.com/IsshikiHugh/schotify/tree/main/tools/weread_uploader) 和 [WeRead Forge](https://github.com/Usemaster/weread-forge/tree/main/src/weread_forge)。
 
-Install Node.js 22 or newer, Git, and the upstream CLI. These PowerShell commands use WinGet.
+## 从源码构建
 
-```powershell
-winget install --id OpenJS.NodeJS.LTS --exact
-winget install --id Git.Git --exact
-winget install --id heartleo.zlib --exact
-```
-
-After installation, open a new PowerShell window so the updated `PATH` takes effect, then start MeowPost.
+在 x64 Windows 上准备 PowerShell 7、Git、Node.js 22 或更新版本及 Python。Mac 打包另需 Python 的 Pillow。下列命令会把工具和依赖下载到项目目录。
 
 ```powershell
-git clone https://github.com/uinipan/meowpost.git
-cd meowpost
-npm.cmd start
+./prepare-build.ps1
+./build-cli.ps1
+./build.ps1
+python -m pip install Pillow
+./build-mac.ps1
 ```
 
-Open [127.0.0.1:4318](http://127.0.0.1:4318). Windows compatibility has not yet been tested on a Windows machine.
-
-For other CLI installation methods, see the upstream [installation guide](https://github.com/heartleo/zlib/blob/main/docs/installation.md).
-
-## Quick start
-
-```sh
-git clone https://github.com/uinipan/meowpost.git
-cd meowpost
-npm start
-```
-
-Open [127.0.0.1:4318](http://127.0.0.1:4318). The server uses Node.js built-in modules and runs directly from the checkout.
-
-1. Open **Accounts & connections** (`账号与连接`) and check available Z-Library domains.
-2. Sign in to Z-Library and scan the WeChat QR code to connect WeRead. Existing local CLI sessions can be reused.
-3. Search for a book, compare its editions, and choose **Import to WeRead** (`导入微信读书`).
-4. Follow the transfer in **Transfer tasks** (`传送任务`), then open WeRead to read it.
-
-Transfer jobs use an application-owned temporary directory. Temporary copies are cleaned up when a job finishes. **Save to computer** explicitly keeps a copy in your Downloads folder. Local files selected for import remain under your control.
-
-## macOS app
-
-Requires macOS 12 or newer and Xcode Command Line Tools. From the checkout, build the application.
-
-```sh
-npm run build:mac
-```
-
-The default output is `~/Applications/MeowPost.app`. Open it to launch a dedicated window and connect to or start the local service.
-
-To choose an output path, use the build environment variable.
-
-```sh
-APP_OUTPUT_DIR="$PWD/build/MeowPost.app" npm run build:mac
-```
-
-The build uses an ad-hoc local signature. Distribution can be configured with Apple Developer signing and notarization.
-
-## Privacy and local data
-
-The service listens on `127.0.0.1`. Authentication sessions and delivery settings belong to each user's local installation.
-
-| Location | Contents |
-| --- | --- |
-| `~/.config/zlib/` | Upstream sessions, network settings, and delivery configuration |
-| `~/.local/share/zlib-ui/` | Interface preferences, transfer metadata, and application-owned temporary files |
-| `meowpost.log` in the system temporary directory | macOS startup log |
-
-The repository's `.gitignore` covers common credential files, environment configuration, logs, ebooks, and personal screenshots. Review staged files before publishing changes.
-
-## Configuration
-
-| Variable | Purpose |
-| --- | --- |
-| `ZLIB_UI_BINARY` | Path to the `zlib` executable |
-| `ZLIB_UI_STATE_DIR` | Application data directory |
-| `PORT` | Browser-mode port, defaults to `4318` |
-| `APP_OUTPUT_DIR` | macOS build output path |
-
-The macOS window connects to port `4318`. Network, search, proxy, and SMTP settings can be edited in the interface. The upstream [configuration guide](https://github.com/heartleo/zlib/blob/main/docs/configuration.md) describes the CLI settings.
-
-## Development
-
-```sh
-npm run check
-```
-
-| Path | Responsibility |
-| --- | --- |
-| `server.mjs` | Local HTTP service, CLI integration, transfer queue, and temporary-file cleanup |
-| `public/` | Interface, styles, and application icon |
-| `native/ReadingRoom.swift` | AppKit / WKWebView desktop window |
-| `native/build.sh` | macOS application and icon packaging |
-
-Live search, account connections, book details, and listing endpoints have been checked. Isolated checks cover successful and failed jobs, duplicate submissions, and temporary-file cleanup after restart. Kindle delivery has not yet been tested end to end. Automated visual verification of the native window is still pending.
-
-WeRead integration follows the upstream implementation. Verification requests, supported formats, and import limits depend on WeRead's responses. Use your own accounts and ebooks you are entitled to access.
-
-## Credits
-
-MeowPost is built on the capabilities of **zlib**, created by **heartleo**. The upstream CLI provides Z-Library connectivity, search, downloads, account sessions, and WeRead / Kindle integration. MeowPost adds the graphical interface, local service, transfer workflow, and Mac window through CLI and MCP calls. [Upstream project](https://github.com/heartleo/zlib) · [Author](https://github.com/heartleo)
-
-The upstream project is licensed under MIT. Please refer to its license and usage documentation. [Upstream license](https://github.com/heartleo/zlib/blob/main/LICENSE) · [Upstream documentation](https://github.com/heartleo/zlib#readme)
-
-## License
-
-MeowPost is available under the [MIT License](LICENSE).
+两个成品都输出到 `dist/`。构建脚本下载固定版本的工具并核对 SHA-256。发布包随附第三方许可。项目使用 [MIT 许可证](./LICENSE)。
