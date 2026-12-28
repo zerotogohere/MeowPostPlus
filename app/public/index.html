@@ -12,20 +12,22 @@
 <body>
   <aside class="sidebar">
     <a class="brand" href="#search"><img class="brand-icon" src="/app-icon.png?v=20261118-meowpost" alt="超级喵邮局"><span>超级喵邮局<small>MEOWPOST</small></span></a>
-    <div class="nav-label">我的图书馆</div>
-    <nav aria-label="主导航">
-      <button data-view="search" class="nav-item active"><span>⌕</span>搜索图书</button>
-      <button data-view="popular" class="nav-item"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M12 21c4.1 0 6.8-2.8 6.8-6.3 0-2.6-1.4-4.5-2.9-5.8.1 2.6-1.8 3.5-1.8 3.5.3-4.5-2.2-6-3-9.4-2.1 2.4-5.9 7.2-5.9 11.7C5.2 18.2 7.9 21 12 21Z"/><path d="M12.1 13.4c.1 1.6-1.8 2.3-1.8 3.7a1.7 1.7 0 0 0 3.4 0c0-1.4-1.2-2.1-1.6-3.7Z"/></svg></span>热门图书</button>
-      <button data-view="recommended" class="nav-item"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M3 5.5c3.4-.9 6.4-.2 9 1.6 2.6-1.8 5.6-2.5 9-1.6v14c-3.4-.9-6.4-.2-9 1.6-2.6-1.8-5.6-2.5-9-1.6Z"/><path d="M12 7.1v14M15.5 11h2.8M15.5 14h2.8"/><path d="M7.5 11.9c-.9-1.6-3-.7-2.1.8l2.1 2 2.1-2c.9-1.5-1.2-2.4-2.1-.8Z"/></svg></span>为你推荐</button>
-      <button data-view="favorites" class="nav-item"><span>♡</span>我的收藏</button>
-      <button data-view="history" class="nav-item"><span>◷</span>下载历史</button>
-    </nav>
-    <div class="nav-label nav-space">传送与管理</div>
-    <nav aria-label="管理导航">
-      <button data-view="transfers" class="nav-item"><span>⇄</span>传送任务<i id="task-count" hidden></i></button>
-      <button data-view="accounts" class="nav-item"><span>♙</span>账号与连接</button>
-      <button data-view="settings" class="nav-item"><span>⚙</span>偏好设置</button>
-    </nav>
+    <div class="sidebar-nav">
+      <div class="nav-label">我的图书馆</div>
+      <nav aria-label="主导航">
+        <button data-view="search" class="nav-item active"><span>⌕</span>搜索图书</button>
+        <button data-view="popular" class="nav-item"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M12 21c4.1 0 6.8-2.8 6.8-6.3 0-2.6-1.4-4.5-2.9-5.8.1 2.6-1.8 3.5-1.8 3.5.3-4.5-2.2-6-3-9.4-2.1 2.4-5.9 7.2-5.9 11.7C5.2 18.2 7.9 21 12 21Z"/><path d="M12.1 13.4c.1 1.6-1.8 2.3-1.8 3.7a1.7 1.7 0 0 0 3.4 0c0-1.4-1.2-2.1-1.6-3.7Z"/></svg></span>热门图书</button>
+        <button data-view="recommended" class="nav-item"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M3 5.5c3.4-.9 6.4-.2 9 1.6 2.6-1.8 5.6-2.5 9-1.6v14c-3.4-.9-6.4-.2-9 1.6-2.6-1.8-5.6-2.5-9-1.6Z"/><path d="M12 7.1v14M15.5 11h2.8M15.5 14h2.8"/><path d="M7.5 11.9c-.9-1.6-3-.7-2.1.8l2.1 2 2.1-2c.9-1.5-1.2-2.4-2.1-.8Z"/></svg></span>为你推荐</button>
+        <button data-view="favorites" class="nav-item"><span>♡</span>我的收藏</button>
+        <button data-view="history" class="nav-item"><span>◷</span>下载历史</button>
+      </nav>
+      <div class="nav-label nav-space">传送与管理</div>
+      <nav aria-label="管理导航">
+        <button data-view="transfers" class="nav-item"><span>⇄</span>传送任务<i id="task-count" hidden></i></button>
+        <button data-view="accounts" class="nav-item"><span>♙</span>账号与连接</button>
+        <button data-view="settings" class="nav-item"><span>⚙</span>偏好设置</button>
+      </nav>
+    </div>
     <div class="sidebar-bottom">
       <div class="connection"><span class="status-dot" id="connection-dot"></span><div>微信读书<small id="sidebar-weread">正在检查连接</small></div><span>↗</span></div>
       <button class="user-card" data-view="accounts"><span class="avatar" id="avatar">读</span><span id="sidebar-name">我的阅读账号<small>查看账号与下载额度</small></span><span>›</span></button>
@@ -38,6 +40,17 @@
   </div>
   <dialog id="book-dialog" aria-labelledby="detail-title"><button class="dialog-close" aria-label="关闭">×</button><div id="book-detail"></div></dialog>
   <dialog id="qr-dialog" aria-labelledby="qr-title"><button class="dialog-close" aria-label="关闭">×</button><div class="qr-dialog"><span class="eyebrow">WECHAT READ</span><h2 id="qr-title">连接微信读书</h2><p id="qr-status">正在打开传书窗口…</p><button class="button secondary" id="qr-refresh">重新检查</button><small>请在弹出的微信读书官网窗口扫码确认。登录完成后该窗口会自动关闭。</small></div></dialog>
+  <dialog id="yandex-dialog" aria-labelledby="yandex-title">
+    <button class="dialog-close" aria-label="关闭">×</button>
+    <h2 id="yandex-title">Yandex 搜索模式</h2>
+    <p class="notice">默认使用内置浏览器。填写两项并启用后，只使用 Yandex API。接口按次计费，密钥仅保留到退出应用。</p>
+    <form id="yandex-form" class="settings-grid" autocomplete="off">
+      <label class="field full">目录 ID<input name="folder" required maxlength="50"></label>
+      <label class="field full">API 密钥<input type="password" name="key" required autocomplete="new-password" maxlength="512"></label>
+      <button type="submit" class="button">启用并搜索</button>
+      <button type="submit" class="button secondary" id="yandex-clear" formnovalidate>清除密钥，使用内置浏览器</button>
+    </form>
+  </dialog>
   <div id="toast" role="status" aria-live="polite"></div>
 </body>
 </html>

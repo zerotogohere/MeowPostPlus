@@ -43,7 +43,7 @@ foreach($arch in 'x64','x86','arm64'){
         $relative=[IO.Path]::GetRelativePath($pwRoot,$item.FullName).Replace('\','/')
         $files["node_modules/playwright-core/$relative"]=$item.FullName
     }
-    foreach($name in 'weread-web.mjs','server.mjs','libgen.mjs','parse5.mjs','public/app.js','public/index.html','public/app-icon.png','public/style.css'){
+    foreach($name in 'browser.mjs','weread-web.mjs','server.mjs','libgen.mjs','yandex.mjs','parse5.mjs','public/app.js','public/index.html','public/app-icon.png','public/style.css'){
         $files[$name]="$PSScriptRoot\app\$name"
     }
     $manifest=foreach($entry in $files.GetEnumerator()){(Get-FileHash $entry.Value).Hash+' '+$entry.Key}

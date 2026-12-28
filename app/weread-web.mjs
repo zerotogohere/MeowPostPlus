@@ -1,9 +1,6 @@
-import { chromium } from 'playwright-core';
+import { launchBrowser, BrowserError } from './browser.mjs';
 import { promises as fs, existsSync } from 'node:fs';
 import path from 'node:path';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
-import { fileURLToPath } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 const origin = 'https://weread.qq.com';
@@ -15,44 +12,6 @@ class WebError extends Error {}
 function checkOpen(page) {
   if (page.isClosed()) throw new WebError('微信读书窗口已关闭。');
 }
-function installedBrowser() {
-  const env = process.env;
-  const paths = process.platform === 'win32'
-    ? [env.ProgramFiles, env['ProgramFiles(x86)'], env.LOCALAPPDATA].filter(Boolean)
-      .flatMap(dir => ['Google/Chrome/Application/chrome.exe', 'Microsoft/Edge/Application/msedge.exe'].map(p => path.join(dir,p)))
-    : process.platform === 'darwin'
-      ? ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge']
-      : ['/usr/bin/google-chrome','/usr/bin/chromium'];
-  return paths.find(p => existsSync(p));
-}
-async function launch(dir, report) {
-  let executablePath = installedBrowser();
-  if (!executablePath) {
-    process.env.PLAYWRIGHT_BROWSERS_PATH = path.join(dir,'browsers');
-    const cli = fileURLToPath(new URL('./node_modules/playwright-core/cli.js',import.meta.url));
-    report('首次使用，正在准备传书浏览器');
-    try {
-      await promisify(execFile)(process.execPath,[cli,'install','chromium','--no-shell'],{windowsHide:true,timeout:300000});
-      const {stdout} = await promisify(execFile)(process.execPath,['--input-type=module','-e',
-        'import { chromium } from "playwright-core"; console.log(chromium.executablePath())'],
-        {cwd:path.dirname(path.dirname(path.dirname(cli))),windowsHide:true});
-      executablePath = stdout.trim();
-    } catch { throw new WebError('无法自动准备浏览器。可使用已安装的 Chrome 或 Edge，或保存后在官网手动传书。'); }
-  }
-  const profile = path.join(dir,'profile');
-  await fs.mkdir(profile,{recursive:true,mode:0o700});
-  const env = {...process.env};
-  if (env.MEOW_BROWSER_HOME) {
-    env.HOME = env.MEOW_BROWSER_HOME;
-    if (process.platform==='win32') env.USERPROFILE = env.MEOW_BROWSER_HOME;
-  }
-  return chromium.launchPersistentContext(profile,{
-    env,ignoreDefaultArgs:['--password-store=basic','--use-mock-keychain'],
-    executablePath,headless:false,acceptDownloads:false,chromiumSandbox:true,viewport:null,
-    args:['--no-first-run','--no-default-browser-check','--window-size=1080,820'],timeout:30000
-  });
-}
-
 export async function preparePage(page, report, timeout = 300000) {
   report('正在打开微信读书官方传书页');
   await page.goto(uploadURL,{waitUntil:'domcontentloaded',timeout:35000});
@@ -170,7 +129,7 @@ export class WeReadWeb {
   async open(report) {
     try {
       report('正在启动微信读书传书窗口');
-      const ctx = this.context ||= await launch(this.dir,report);
+      const ctx = this.context ||= await launchBrowser(this.dir,report);
       ctx.once('close',()=>{ if (this.context===ctx) this.context=null; });
       const page = ctx.pages()[0] || await ctx.newPage();
       await page.bringToFront();
@@ -183,7 +142,7 @@ export class WeReadWeb {
     } catch(e) {
       const closed = !this.context;
       await this.close();
-      if (e instanceof WebError) throw e;
+      if (e instanceof WebError || e instanceof BrowserError) throw e;
       if (closed && /closed/i.test(e.message)) throw new WebError('微信读书窗口已关闭，请重试。');
       throw new WebError(closed ? '传书浏览器启动失败，请关闭旧的传书窗口后重试。' : '微信读书官网连接失败，请检查网络后重试。');
     }
@@ -199,7 +158,7 @@ export class WeReadWeb {
       const page = await this.connect(report);
       return await submitBook(page,file,report);
     } catch(e) {
-      if (e instanceof WebError) throw e;
+      if (e instanceof WebError || e instanceof BrowserError) throw e;
       throw new WebError('网页传书中断，尚未确认入架。请先检查书架，再决定是否重试。');
     } finally {
       await this.close();

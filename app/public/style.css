@@ -54,10 +54,6 @@ dialog{background:var(--paper);color:var(--text);border:1px solid var(--line);bo
   font-size: 16px;
 }
 
-.brand-icon { width: 58px; height: 58px; object-fit: contain; flex-shrink: 0; }
-.brand { margin-left: 2px; margin-right: 0; gap: 9px; }
-@media (max-width: 820px) { .brand { margin: 0 0 36px; } .brand-icon { width: 54px; height: 54px; } }
-
 /* Search filters share the app's warm paper palette. */
 .filters {
   align-items: center;
@@ -190,8 +186,44 @@ input[type="checkbox"] { accent-color: var(--primary); }
 .button { border-radius: 10px; }
 .book-card, .panel, .import-banner { border-radius: 14px; }
 .import-banner { background: var(--primary-soft); }
-.brand { font-family: 'Songti SC', 'STSong', Georgia, serif; margin-bottom: 35px; }
-.brand-icon { width: 76px; height: 76px; }
+/* Keep the account area visible while the navigation scrolls independently. */
+.sidebar { overflow-y: auto; }
+.sidebar-nav { min-height: 48px; overflow-y: auto; scrollbar-width: thin; }
+.brand, .sidebar-bottom { flex: none; }
+.brand {
+  font-family: 'Songti SC', 'STSong', Georgia, serif;
+  font-size: 19px;
+  letter-spacing: 1px;
+  white-space: nowrap;
+  margin: 0 0 35px 2px;
+  gap: 9px;
+}
+.brand-icon { width: 76px; height: 76px; object-fit: contain; flex: none; }
+.avatar { flex: none; }
+#sidebar-name { min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 1150px) {
+  .brand-icon { width: 64px; height: 64px; }
+}
+@media (max-height: 830px) {
+  .sidebar { padding-block: 24px 16px; }
+  .brand { margin-bottom: 22px; }
+  .nav-space { margin-top: 20px; }
+  .nav-item { padding-block: 11px; }
+  .sidebar-bottom { padding-top: 12px; }
+  .connection { padding-block: 12px; }
+  .user-card { padding-top: 12px; }
+}
+@media (max-height: 710px) {
+  .sidebar { padding-block: 14px; }
+  .brand { margin-bottom: 14px; }
+  .brand-icon { width: 58px; height: 58px; }
+  .nav-label { margin-bottom: 6px; }
+  .nav-space { margin-top: 12px; }
+  .nav-item { padding-block: 8px; margin-block: 2px; }
+  .sidebar-bottom { padding-top: 6px; }
+  .connection { padding-block: 8px; }
+  .user-card { padding-top: 9px; }
+}
 .brand small { font-family: Inter, ReadingSans, sans-serif; }
 :root[data-theme="dark"] .book-cover { box-shadow: 3px 4px 10px #0004; }
 @media (max-width: 820px) {
@@ -289,6 +321,16 @@ input[type="checkbox"] { accent-color: var(--primary); }
 .check-progress button:hover{background:var(--primary);color:var(--paper)}
 .lg-panel .check-options{margin:16px 0 9px}
 .source-result [hidden]{display:none!important}
+#yandex-mode {margin-right:8px;color:var(--primary);font-weight:600}
+#yandex-clear[hidden] {display:none}
+.yandex-results .pending-tools {margin:0 0 12px}
+.yandex-results .source-note .button {margin:4px 0 4px 10px}
+.yandex-cache {font-size:12px;color:var(--muted)}
+.yandex-results article {margin: 10px 0}
+.yandex-results article a {color: var(--primary);font-size: 16px;font-weight: 600;text-underline-offset: 4px}
+.yandex-results article small {display:block;color:var(--muted);margin:4px 0}
+.yandex-results article p {margin:0}
+.yandex-results .pending-tools a {color:var(--primary)}
 @media(max-width:600px){.check-options{gap:8px 12px}.check-options label{font-size:12px}.check-panel{padding:10px}.check-progress{gap:6px}}
 
 .pending-tools {display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:12px}

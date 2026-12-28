@@ -13,7 +13,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("超级喵邮局 Windows 便携版")]
 [assembly: AssemblyDescription("MeowPost Windows Launcher")]
-[assembly: AssemblyVersion("1.4.0.0")]
+[assembly: AssemblyVersion("1.5.0.0")]
 internal static class Launcher {
     [DllImport("kernel32.dll")] static extern void GetNativeSystemInfo(IntPtr buffer);
     [DllImport("shell32.dll")] static extern int SHGetKnownFolderPath(ref Guid id, uint flags, IntPtr token, out IntPtr result);

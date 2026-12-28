@@ -7,8 +7,8 @@ root = Path(__file__).resolve().parents[1]
 vendor = root / "vendor"
 work = vendor / "mac"
 signer = work / "rcodesign.exe"
-dist = root / "dist"
-dist.mkdir(exist_ok=True)
+dist = Path(os.environ.get("MEOW_MAC_OUTPUT",root / "dist"))
+dist.mkdir(parents=True,exist_ok=True)
 info = Path(__file__).with_name("使用说明.txt")
 target = dist / "MeowPostPlus-macOS-Universal.zip"
 def sha(path):
@@ -46,7 +46,7 @@ def extract_node(arch):
             with src.extractfile(name+'/'+part) as z, (work/dest).open('wb') as f:
                 shutil.copyfileobj(z,f)
 def add(z,f,name,mode):
-    i=zipfile.ZipInfo(name,date_time=(2026,12,13,0,0,0))
+    i=zipfile.ZipInfo(name,date_time=(2026,12,28,0,0,0))
     i.create_system=3
     i.external_attr=((stat.S_IFREG|mode)<<16)
     i.compress_type=zipfile.ZIP_DEFLATED
@@ -60,8 +60,8 @@ def make(stage):
     for arch in digests: extract_node(arch)
     for exe in ['MeowPost','node','zlib']: universal(bin/exe)
     p=dict(CFBundleName='超级喵邮局',CFBundleDisplayName='超级喵邮局',CFBundleExecutable='MeowPost',
-        CFBundleIdentifier='local.meowpost.portable',CFBundleShortVersionString='1.4.0',
-        CFBundleVersion='20261213.2',CFBundleInfoDictionaryVersion='6.0',
+        CFBundleIdentifier='local.meowpost.portable',CFBundleShortVersionString='1.5.0',
+        CFBundleVersion='20261228.1',CFBundleInfoDictionaryVersion='6.0',
         CFBundlePackageType='APPL',CFBundleIconFile='MeowPost.icns',CFBundleDevelopmentRegion='zh_CN',
         LSMinimumSystemVersion='12.0',LSUIElement=True,NSHighResolutionCapable=True,
         NSDownloadsFolderUsageDescription='将你选择保存的电子书写入下载文件夹。')
@@ -71,7 +71,7 @@ def make(stage):
     playwright=root/'app/node_modules/playwright-core'
     assert (playwright/'package.json').is_file()
     shutil.copytree(playwright,res/'node_modules/playwright-core')
-    for name in ('weread-web.mjs','server.mjs','libgen.mjs','parse5.mjs','public/index.html','public/app.js','public/style.css','public/app-icon.png'):
+    for name in ('browser.mjs','weread-web.mjs','server.mjs','libgen.mjs','yandex.mjs','parse5.mjs','public/index.html','public/app.js','public/style.css','public/app-icon.png'):
         src=root/'app'/name
         dest=res/name
         if name in ['public/index.html','public/app.js']:

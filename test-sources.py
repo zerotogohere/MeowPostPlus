@@ -92,6 +92,38 @@ with tempfile.TemporaryDirectory(dir=base / "vendor") as tmp:
             if(q==='stale')await new Promise(resolve=>setTimeout(resolve,950));
             return new Response('<script>new Paginator("paginator_example_top", 2, 25, 1)</script><table id="tablelibgen"><tr><td><a href="edition.php?id=7">'+q+' '+page+'</a></td><td>LG author</td><td>LG publisher</td><td>1920</td><td>English</td><td>30</td><td>11 B</td><td>txt</td><td><a href="/ads.php?md5='+hash+'">1</a></td></tr></table>');
         }
+        // Exercise the third source without contacting the real search service.
+        import { YandexBrowser } from './yandex.mjs';
+        YandexBrowser.prototype.search=async function(url,visible) {
+            appendFileSync('yb.txt',visible ? 'V' : 'B');
+            if (!visible) return {verification:true,note:'需要人机验证'};
+            return {links:[{name:'浏览器结果',host:'books.example',url:'https://books.example/browser'}]};
+        };
+        import https from 'node:https';
+        import { EventEmitter } from 'node:events';
+        const request = https.request;
+        https.request = function(url, options, onResponse) {
+            if (!['yandex.com','searchapi.api.cloud.yandex.net'].includes(new URL(url).hostname))
+                return request.call(this,url,options,onResponse);
+            const req = new EventEmitter();
+            req.end = payload => {
+                const res = new EventEmitter();
+                res.statusCode = 200;
+                res.headers = {};
+                let body = '<title>Verification</title>';
+                if (payload) {
+                    appendFileSync('ya.txt','A');
+                    const data = JSON.parse(payload);
+                    if (data.folderId !== 'sample-folder' || options.headers.Authorization !== 'Api-Key test-key-only') throw Error('bad credentials');
+                    const xml = '<yandexsearch><response><results><doc><url>https://books.example/epub</url><title>书籍 &amp; 阅读</title><passage>介绍</passage></doc><doc><url>javascript:alert(1)</url><title>unsafe</title></doc></results></response></yandexsearch>';
+                    body = JSON.stringify({rawData:Buffer.from(xml).toString('base64')});
+                }
+                onResponse(res);
+                res.emit('data', Buffer.from(body));
+                res.emit('end');
+            };
+            return req;
+        };
         // Intercept at the browser boundary. No file leaves the test directory.
         import { WeReadWeb } from './weread-web.mjs';
         import { readFileSync } from 'node:fs';
@@ -145,6 +177,34 @@ with tempfile.TemporaryDirectory(dir=base / "vendor") as tmp:
             l=page.locator('[data-group=libgen]')
             submit('custom')
             expect(l).to_contain_text('mirror.example')
+            y=page.locator('[data-group=yandex]')
+            expect(y).to_contain_text('人机验证')
+            assert 'https://yandex.com/search/?text=custom' in y.locator('a').first.get_attribute('href')
+            expect(page.locator('#yandex-mode')).to_contain_text('内置浏览器')
+            y.locator('[data-action=yandex-open]').click()
+            expect(y.locator('article a')).to_have_text('浏览器结果 ↗')
+            submit('custom')
+            expect(y.locator('.yandex-cache')).to_be_visible()
+            assert (root/'yb.txt').read_text()=='BV'
+            y.locator('[data-action=yandex-config]').click()
+            page.locator('#yandex-form [name=folder]').fill('sample-folder')
+            page.locator('#yandex-form [name=key]').fill('test-key-only')
+            page.locator('#yandex-form button[type=submit]').first.click()
+            expect(y.locator('article a')).to_have_text('书籍 & 阅读 ↗')
+            expect(y.locator('article a')).to_have_attribute('href','https://books.example/epub')
+            assert not y.locator('[data-send], [data-download], [data-action=yandex-open]').count()
+            expect(page.locator('#yandex-mode')).to_contain_text('API')
+            submit('custom')
+            expect(y.locator('.yandex-cache')).to_be_visible()
+            assert (root/'ya.txt').read_text()=='A' and (root/'yb.txt').read_text()=='BV'
+            y.locator('[data-reload-source=yandex]').click()
+            expect(y.locator('article a')).to_have_text('书籍 & 阅读 ↗')
+            assert (root/'ya.txt').read_text()=='AA'
+            expect(y.locator('.yandex-cache')).to_have_count(0)
+            y.locator('[data-action=yandex-config]').click()
+            page.locator('#yandex-clear').click()
+            expect(y).to_contain_text('人机验证')
+            print('Yandex verification, mode switch, cache hits, refresh and credential removal OK')
             page.locator('[data-view=settings].nav-item').click()
             action('mirror.example','disable')
             expect(mirror('mirror.example')).to_contain_text('已停用')

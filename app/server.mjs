@@ -1,4 +1,5 @@
 import { WeReadWeb } from './weread-web.mjs';
+import { YandexSearch } from './yandex.mjs';
 import http from 'node:http';
 import { searchLibgen, downloadLibgen, checkLibgenDownload, libgenID, defaultSites, normalizeSite, testLibgenSite } from './libgen.mjs';
 import { spawn } from 'node:child_process';
@@ -29,6 +30,7 @@ const stateDir = process.env.ZLIB_UI_STATE_DIR || path.join(os.homedir(), '.loca
 const token = randomBytes(32).toString('hex');
 const clean = s => String(s).replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '');
 const knownBooks = new Map();
+const yandex = new YandexSearch(stateDir);
 const downloadChecks = new Map();
 const waitingChecks = new Set();
 let runningChecks = 0;
@@ -455,7 +457,7 @@ async function sharedCheck(book,sites,signal) {
 async function api(req, url, res) {
   const endpoint = url.pathname.slice(5);
   if (req.method === 'GET') {
-    if (endpoint === 'bootstrap') return { token, preferences, hasSession: await fs.access(path.join(configDir, 'session.json')).then(() => true, () => false) };
+    if (endpoint === 'bootstrap') return { token, preferences, yandexApi:!!yandex.credentials, hasSession: await fs.access(path.join(configDir, 'session.json')).then(() => true, () => false) };
     if (endpoint === 'status') {
       const profile = await cliJSON(['profile']).then(value=>({value}),e=>({error:e.message}));
       return {profile:profile.value||null,profileError:profile.error,weread:web.status(),version:await execute(['version'])};
@@ -469,6 +471,10 @@ async function api(req, url, res) {
       const query = (url.searchParams.get('query') || '').trim();
       if (!query || query.length > 500) throw new Error('请输入书名、作者或 ISBN');
       const source = url.searchParams.get('source') || 'zlib';
+      if (source === 'yandex') {
+        if (req.headers['x-zlib-token'] !== token) throw new Error('页面会话失效，请刷新重试');
+        return yandex.search(query, url.searchParams, clientSignal(res));
+      }
       if (source === 'libgen') return remember(await catalogPage(query,page,url.searchParams,clientSignal(res)));
       if (source !== 'zlib') throw new Error('未知书目来源');
       const args = ['search', query, '--page', String(page), '--count', '20'];
@@ -508,6 +514,23 @@ async function api(req, url, res) {
       } catch (e) { await fs.rm(dir, { recursive: true, force: true }); throw e; }
     }
     const data = JSON.parse((await body(req)).toString() || '{}');
+    if (endpoint === 'yandex-open') {
+      const params = url.searchParams;
+      const query = (params.get('query') || '').trim();
+      if (!query || query.length > 500) throw new Error('请输入书名、作者或 ISBN');
+      return yandex.search(query, params, clientSignal(res), true);
+    }
+    if (endpoint === 'yandex-config') {
+      if (data.clear === true) yandex.configure(null);
+      else {
+        const folder = String(data.folder || '').trim();
+        const key = String(data.key || '').trim();
+        if (!/^[a-zA-Z0-9_-]{1,50}$/.test(folder) || !/^[\x21-\x7e]{10,512}$/.test(key))
+          throw new Error('请检查 Yandex 目录 ID 和 API 密钥。');
+        yandex.configure({folder,key});
+      }
+      return {enabled: !!yandex.credentials};
+    }
     if (endpoint === 'libgen-display') {
       const {option,value} = data;
       if (!['autoCheck','readableFirst','hideMissing'].includes(option) || typeof value !== 'boolean') throw new Error('检测选项无效。');
@@ -628,7 +651,7 @@ async function shutdown() {
   if (stopping) return;
   stopping = true;
   server.close();
-  await web.close();
+  await Promise.all([web.close(),yandex.close()]);
   for (const child of children) child.kill('SIGTERM');
   await Promise.allSettled([...tempDirs].map(dir => fs.rm(dir, { recursive: true, force: true })));
   await saveJobs(); process.exit(0);

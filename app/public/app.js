@@ -56,7 +56,7 @@ function closeFilterMenus() {
   });
 }
 function searchPage() {
-  return `${heading('下一本好书，从这里开始', '输入书名、作者或 ISBN，同时搜索 Z-Library 和 LibGen。', quota())}
+  return `${heading('下一本好书，从这里开始', '输入书名、作者或 ISBN，同时搜索 Z-Library、LibGen 和 Yandex。', quota())}
   <form id="search-form"><div class="search-box"><span class="search-symbol">⌕</span><input id="search-query" name="query" autocomplete="off" aria-label="书名、作者或 ISBN" placeholder="你想读什么？" value="${escape(state.query)}"><button class="button" type="submit">搜索图书 <span>↗</span></button></div>
   <div class="filters">
     ${filterControl('format', '格式', [['__default', '默认格式'], ['', '全部格式'], ...['epub', 'pdf', 'mobi', 'azw3', 'txt', 'fb2'].map(value => [value, value.toUpperCase()])], state.format)}
@@ -67,7 +67,7 @@ function searchPage() {
       <span class="advanced-label">出版年份</span><input type="number" name="from" aria-label="起始年份" placeholder="起始年份" min="1000" max="9999" value="${escape(state.from)}"><span>—</span><input type="number" name="to" aria-label="结束年份" placeholder="结束年份" min="1000" max="9999" value="${escape(state.to)}"><label><input type="checkbox" name="exact" ${state.exact ? 'checked' : ''}> 精确匹配</label>
     </div>
   </div></form>
-  <div class="search-suggestions"><span>试试搜索</span>${['油炸绿番茄', '史铁生', '女性文学'].map(query => `<button class="suggestion" data-query="${query}">${query}</button>`).join('')}</div>${banner()}<div id="results">${loading()}</div>`;
+  <div class="search-suggestions"><button id="yandex-mode" class="suggestion" data-action="yandex-config">Yandex · ${state.yandexApi ? 'API' : '内置浏览器'}</button><span>试试搜索</span>${['油炸绿番茄', '史铁生', '女性文学'].map(query => `<button class="suggestion" data-query="${query}">${query}</button>`).join('')}</div>${banner()}<div id="results">${loading()}</div>`;
 }
 function cover(book, detail = false) {
   const src = typeof book.cover === 'string' && book.cover.startsWith('https://') ? book.cover : '';
@@ -333,9 +333,43 @@ async function setCheckOption(option,value) {
 function bookGrid(books) {
   return `<div class="book-grid ${state.list ? 'list' : ''}">${books.map((book, i) => `<article class="book-card"><button class="cover-button" data-book="${escape(book.id)}" aria-label="查看${escape(book.name)}详情"><span class="source-tag">${sourceName(book)}</span><span class="format-tag">${escape((book.extension || 'BOOK').toUpperCase())}</span>${cover(book)}</button><div class="book-info"><button class="book-title" data-book="${escape(book.id)}" title="${escape(book.name)}">${escape(book.name)}</button><p class="book-author" title="${escape(author(book))}">${escape(author(book))}</p><p class="book-meta">${escape([book.publisher, book.year || book.date].filter(Boolean).join(' · ') || '出版信息待补充')}</p>${bookScores(book)}${fileCheckHTML(book)}<div class="book-card-bottom"><span class="book-size">${escape(book.size || '查看详情')}</span><button class="send-button save-now" data-download="${escape(book.id)}" aria-label="从 ${sourceName(book)} 下载《${escape(book.name)}》">下载</button><button class="send-button" data-send="${escape(book.id)}">微信读书 ↗</button></div></div></article>`).join('')}</div>`;
 }
-const sourceNames = { zlib: 'Z-Library', libgen: 'LibGen' };
+const sourceNames = { zlib: 'Z-Library', libgen: 'LibGen', yandex: 'Yandex' };
 const sourceName = book => book?.id?.startsWith('libgen:') ? 'LibGen' : 'Z-Library';
 let results;
+function setYandexMode(enabled) {
+  state.yandexApi = enabled;
+  const label = $('#yandex-mode');
+  if (label) label.textContent = enabled ? 'Yandex · API' : 'Yandex · 内置浏览器';
+}
+function stopYandex() {
+  const g = results?.groups.yandex;
+  if (!g) return;
+  stopBackground(g);
+  Object.assign(g,{controller:null,pending:false,opening:false});
+}
+function yandexResults(group, preview) {
+  const links = preview ? group.links.slice(0, 4) : group.links;
+  const external = 'target="_blank" rel="noopener noreferrer"';
+  const rows = links.map(link => `<article class="source-note">
+    <a href="${escape(link.url)}" ${external}>${escape(link.name)} ↗</a>
+    <small>${escape(link.host)}</small>
+    ${link.snippet ? `<p>${escape(link.snippet)}</p>` : ''}
+  </article>`).join('');
+  const time = group.cachedAt && new Date(group.cachedAt).toLocaleTimeString('zh-CN',{hour12:false});
+  return `<div class="yandex-results">
+    <div class="pending-tools">
+      <span class="status-pill">${group.api ? 'API' : '内置浏览器'}</span>
+      ${time ? `<span class="yandex-cache">缓存于 ${escape(time)} · 30 分钟内有效</span>` : ''}
+      <button class="button secondary small" data-reload-source="yandex">${links.length ? '刷新结果' : '重试'}</button>
+      <button class="button secondary small" data-action="yandex-config">${group.api ? '管理 API' : '配置 API'}</button>
+    </div>
+    ${group.note ? `<div class="source-note">${escape(group.note)}
+      ${group.api ? '' : `<button class="button small" data-action="yandex-open">${group.verification ? '打开内置浏览器验证' : '打开内置浏览器'}</button>`}
+    </div>` : ''}
+    ${rows}
+    ${group.api ? '' : `<div class="pending-tools"><a href="${escape(group.url)}" target="_blank" rel="noopener noreferrer">在系统浏览器中查看 ↗</a></div>`}
+  </div>`;
+}
 function drawGroups() {
   const node = $('#results');
   if (!results || !node) return;
@@ -343,22 +377,25 @@ function drawGroups() {
   state.books = Object.values(groups).flatMap(g => g.books);
   const tabs = [['all','全部来源'], ...Object.entries(sourceNames)].map(([key, label]) => {
     const group = groups[key];
-    const stat = !group ? '' : group.pending ? '…' : group.error ? '!' : group.books.length;
+    const stat = !group ? '' : group.pending ? '…' : group.error ? '!' : key === 'yandex' ? group.links.length || (group.verification ? '待验证' : '0') : group.books.length;
     return `<button data-source="${key}" aria-pressed="${selected === key}">${label}${group ? ` <span>${stat}</span>` : ''}</button>`;
   }).join('');
   node.innerHTML = `<div class="source-nav"><div class="source-tabs" aria-label="按来源查看">${tabs}</div>
     <div class="section-actions"><button class="mini-button ${!state.list?'active':''}" data-layout="grid" aria-label="网格视图">▦</button><button class="mini-button ${state.list?'active':''}" data-layout="list" aria-label="列表视图">☷</button></div></div>`;
   for (const [key,g] of Object.entries(groups)) {
     if (selected !== 'all' && key !== selected) continue;
-    const preview = selected === 'all' && g.books.length > 4;
+    const count = key === 'yandex' ? g.links.length : g.books.length;
+    const preview = selected === 'all' && count > 4;
     const section = document.createElement('section');
     section.className = 'source-result';
     section.dataset.group = key;
-    const info = g.pending ? '搜索中' : g.error ? '暂不可用' : `本页 ${g.books.length} 本 · 第 ${g.page} / ${g.total} 页`;
+    const info = g.pending ? '搜索中' : g.error ? '暂不可用' : key === 'yandex' ? (count ? `${count} 条网页结果` : g.verification ? '等待验证' : '暂无结果') : `本页 ${count} 本 · 第 ${g.page} / ${g.total} 页`;
     let html = `<div class="section-bar"><h2>${sourceNames[key]}<span class="section-meta">${info}</span></h2>
-      ${preview ? `<button class="show-source" data-source="${key}">查看本页全部 ${g.books.length} 本 →</button>` : ''}</div>`;
-    if (g.pending) html += '<p class="source-note"><span class="spinner"></span>正在查询书目…</p>';
-    else if (g.error) html += `<div class="source-note">${escape(g.error)} <button data-reload-source="${key}">重试</button>${key==='zlib'?' <button data-view="accounts">账号与连接</button>':' <button data-view="settings">管理镜像</button>'}</div>`;
+      ${preview ? `<button class="show-source" data-source="${key}">查看本页全部 ${count} ${key==='yandex'?'条':'本'} →</button>` : ''}</div>`;
+    if (g.pending && key === 'yandex') html += `<div class="source-note"><span class="spinner"></span>${g.opening ? '请在专用窗口完成验证，结果将自动显示。' : state.yandexApi ? '正在查询 Yandex API…' : '正在使用内置浏览器搜索，首次准备可能需要几分钟。'} ${g.opening ? '<button data-action="yandex-stop">停止等待</button>' : ''}</div>`;
+    else if (g.pending) html += '<p class="source-note"><span class="spinner"></span>正在查询书目…</p>';
+    else if (key === 'yandex' && !g.error) html += yandexResults(g, preview);
+    else if (g.error) html += `<div class="source-note">${escape(g.error)} <button data-reload-source="${key}">重试</button>${key==='zlib'?' <button data-view="accounts">账号与连接</button>':key==='libgen'?' <button data-view="settings">管理镜像</button>':''}</div>`;
     else {
       if (key === 'libgen' && g.note) html += `<p class="source-hint">${escape(g.note)}${g.cached?' <button class="show-source" data-reload-source="libgen">刷新书目</button>':''}</p>`;
       html += key === 'libgen' && g.books.length ? checkPanel()+'<div class="checked-books"></div>' : g.books.length ? bookGrid(preview ? g.books.slice(0,4) : g.books) : '<p class="source-note">本页没有符合条件的图书，请尝试其他关键词、筛选条件或页码。</p>';
@@ -371,21 +408,30 @@ function drawGroups() {
   refreshGroup();
   runChecks();
 }
-async function fetchSource(search, key, page, refresh=false) {
+async function fetchSource(search, key, page, refresh=false, opening=false) {
   const g = search.groups[key];
   if (!g || g.pending) return;
-  if (key==='libgen') {
+  if (key==='libgen' || key==='yandex') {
     stopBackground(g);
     g.controller = new AbortController();
   }
   Object.assign(g, {page, books:[], pending:true, error:''});
+  const controller = g.controller;
+  if (key === 'yandex') Object.assign(g,{links:[],opening,verification:false,cachedAt:null});
   drawGroups();
   const params = new URLSearchParams(search.params);
   params.set('source',key); params.set('page',page);
   if (refresh) params.set('refresh','1');
   try {
-    const data = await api('books?' + params,undefined,{signal:g.controller?.signal});
-    if (results !== search || search.request !== state.request) return;
+    const options = {signal:controller?.signal};
+    if (key === 'yandex') options.headers = {'X-Zlib-Token':state.token};
+    const data = opening ? await api('yandex-open?' + params,{},options) : await api('books?' + params,undefined,options);
+    if (results !== search || search.request !== state.request || controller !== g.controller) return;
+    if (key === 'yandex') {
+      Object.assign(g, {links:data.links, url:data.url, api:data.api, note:data.note, verification:data.verification, cachedAt:data.cachedAt});
+      setYandexMode(data.api);
+      return;
+    }
     g.books = data.books || data.items || [];
     g.total = Math.max(1, Number(data.total_pages) || 1);
     g.note = data.note;
@@ -398,8 +444,9 @@ async function fetchSource(search, key, page, refresh=false) {
         g.delay = setTimeout(()=>{ g.delay=null; runChecks(); },350);
       }
     }
-  } catch (e) { g.error = e.message; }
+  } catch (e) { if (controller === g.controller) g.error = e.message; }
   finally {
+    if (controller !== g.controller) return;
     g.pending = false;
     if (results === search && state.request === search.request) drawGroups();
   }
@@ -425,6 +472,7 @@ function styleCovers(node) {
 }
 async function loadBooks() {
   stopBackground(results?.groups.libgen);
+  stopBackground(results?.groups.yandex);
   const request = ++state.request;
   const node = $('#results'); if (!node) return;
   node.innerHTML = loading();
@@ -433,12 +481,12 @@ async function loadBooks() {
   if (state.view === 'search' && state.query) {
     if (state.preferences.autoCheck) fileChecks.clear();
     const group = () => ({page:1, total:1, books:[], pending:false, error:''});
-    const search = results = { params, request, selected:'all', groups:{zlib:group(), libgen:group()} };
+    const search = results = { params, request, selected:'all', groups:{zlib:group(), libgen:group(), yandex:{...group(),links:[]}} };
     await Promise.all(Object.keys(search.groups).map(key => fetchSource(search,key,1)));
     return;
   }
   if (state.view === 'search' && !state.query && !state.status?.profile) {
-    node.innerHTML = '<div class="source-note">LibGen 可直接搜索。登录后还可查看 Z-Library 的搜索结果。 <button data-view="accounts">账号与连接</button></div>';
+    node.innerHTML = '<div class="source-note">LibGen 和 Yandex 可直接搜索。登录后还可查看 Z-Library 的搜索结果。 <button data-view="accounts">账号与连接</button></div>';
     return;
   }
   try { const data = await api(`books?${params}`); if (request === state.request) renderBooks(data); }
@@ -669,6 +717,7 @@ async function startQR() {
 async function navigate(view, { preservePage = false } = {}) {
   if (!labels[view]) view = 'search';
   stopBackground(results?.groups.libgen);
+  stopBackground(results?.groups.yandex);
   results = null;
   state.view = view; if (!preservePage) state.page = 1;
   const request = ++state.request;
@@ -788,6 +837,20 @@ document.addEventListener('click', async event => {
   if (action === 'refresh-jobs') return pollJobs();
   if (action === 'refresh-accounts') { button.disabled = true; await refreshStatus(); return navigate('accounts'); }
   if (action === 'qr-login') return startQR();
+  if (action === 'yandex-open' && results) return fetchSource(results,'yandex',1,true,true);
+  if (action === 'yandex-stop' && results) {
+    stopYandex();
+    Object.assign(results.groups.yandex,{verification:false,note:'已停止等待，可重新搜索。'});
+    return drawGroups();
+  }
+  if (action === 'yandex-config') {
+    const dialog = $('#yandex-dialog');
+    dialog.querySelector('form').reset();
+    $('#yandex-clear').hidden = !state.yandexApi;
+    $('#yandex-form button[type=submit]').textContent = results ? '启用并搜索' : '启用 API';
+    dialog.showModal();
+    return;
+  }
   if (action === 'select-upload' || action === 'upload-kindle') { $('#upload-file').dataset.target = action === 'upload-kindle' ? 'kindle' : 'weread'; $('#upload-file').click(); return; }
   if (action === 'check-domains') {
     button.disabled = true; $('#domain-results').innerHTML = '<p class="notice"><span class="spinner"></span>正在检查可用域名…</p>';
@@ -802,9 +865,18 @@ document.addEventListener('submit', async event => {
   if (form.id === 'search-form') {
     return searchFromForm(form, { requireQuery: true });
   }
-  const submit = $('button[type=submit]', form) || $('button', form);
+  const submit = event.submitter || $('button[type=submit]', form) || $('button', form);
   submit.disabled = true;
   try {
+    if (form.id === 'yandex-form') {
+      const mode = await api('yandex-config', event.submitter?.id === 'yandex-clear' ? {clear:true} : values);
+      form.reset();
+      $('#yandex-dialog').close();
+      setYandexMode(mode.enabled);
+      stopYandex();
+      if (results) await fetchSource(results, 'yandex', 1);
+      return;
+    }
     if (form.id === 'login-form') {
       await api('login', values); form.elements.password.value = ''; await refreshStatus(); navigate('accounts'); toast('Z-Library 登录成功');
     }
@@ -892,7 +964,7 @@ $('#exit-app').addEventListener('click', async () => {
   } catch (error) { toast(error.message); }
 });
 try {
-  const bootstrap = await api('bootstrap'); state.token = bootstrap.token; state.preferences = bootstrap.preferences;
+  const bootstrap = await api('bootstrap'); state.token = bootstrap.token; state.yandexApi = !!bootstrap.yandexApi; state.preferences = bootstrap.preferences;
   state.format = '__default'; document.documentElement.dataset.theme = state.preferences.theme;
   const statusRequest = refreshStatus(); await pollJobs();
   await navigate(location.hash.slice(1) || (bootstrap.hasSession ? 'search' : 'accounts'));
